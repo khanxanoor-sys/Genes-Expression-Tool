@@ -18,20 +18,18 @@ st.set_page_config(
 # -------------------------------------------------------------------------
 # 2. SIDEBAR - CONTROL PANEL
 # -------------------------------------------------------------------------
-st.sidebar.title("Configuration")
+st.sidebar.title("🧬 Gene Analyzer")
 st.sidebar.info("Upload your gene expression dataset to begin analysis.")
 
-# File Uploader
-uploaded_file = st.sidebar.file_uploader("Upload CSV/TSV File", type=["csv", "tsv", "txt"])
+uploaded_file = st.sidebar.file_uploader(
+    "Upload CSV/TSV File", type=["csv", "tsv", "txt"]
+)
 
 # -------------------------------------------------------------------------
 # 3. HELPER FUNCTIONS
 # -------------------------------------------------------------------------
 @st.cache_data
 def load_data(file):
-    """
-    Loads CSV or TSV data efficiently.
-    """
     try:
         if file.name.endswith('.csv'):
             return pd.read_csv(file)
@@ -42,36 +40,29 @@ def load_data(file):
         return None
 
 def perform_ttest(df, group1_cols, group2_cols):
-    """
-    Performs T-test between two groups and calculates Log2 Fold Change.
-    """
     results = []
-    # Ensure we are working with numeric data only
-    data_numeric = df.select_dtypes(include=[np.number])
-    
-    for gene in data_numeric.index:
-        g1_data = data_numeric.loc[gene, group1_cols]
-        g2_data = data_numeric.loc[gene, group2_cols]
-        
-        # Perform T-test
-        stat, p_val = stats.ttest_ind(g1_data, g2_data)
-        
-        # Calculate Log2 Fold Change
-        mean_g1 = np.mean(g1_data)
-        mean_g2 = np.mean(g2_data)
-        
-        if mean_g1 == 0: 
-            mean_g1 = 1e-9 
-            
+
+    for i in df.index:
+        g1_data = df.loc[i, group1_cols].astype(float)
+        g2_data = df.loc[i, group2_cols].astype(float)
+
+        stat, p_val = stats.ttest_ind(g1_data, g2_data, nan_policy='omit')
+
+        mean_g1 = g1_data.mean()
+        mean_g2 = g2_data.mean()
+
+        if mean_g1 == 0:
+            mean_g1 = 1e-9
+
         log2fc = np.log2(mean_g2 / mean_g1)
-        
+
         results.append({
-            'Gene_Index': gene,
-            'p_value': p_val,
-            'log2_fold_change': log2fc,
-            '-log10_p': -np.log10(p_val) if p_val > 0 else 0
+            "Gene": i,
+            "log2FC": log2fc,
+            "p_value": p_val,
+            "-log10_p": -np.log10(p_val + 1e-300)
         })
-    
+
     return pd.DataFrame(results)
 
 # -------------------------------------------------------------------------
@@ -79,120 +70,112 @@ def perform_ttest(df, group1_cols, group2_cols):
 # -------------------------------------------------------------------------
 st.title("🧬 DNA Gene Expression Analysis Tool")
 st.markdown("""
-**Project:** Web-based Analytical Tool for Gene Expression  
-**Status:** Prototype Version 1.0  
-This application allows for data cleaning, statistical testing, and visualization using Python (Matplotlib/Seaborn).
+**Web-based Analytical Tool for Gene Expression**  
+This application allows data cleaning, statistical testing, and biological visualization.
 """)
 st.divider()
 
 if uploaded_file is not None:
-    # --- LOAD DATA ---
     df = load_data(uploaded_file)
-    
+
     if df is not None:
-        tab1, tab2, tab3 = st.tabs(["📄 Data Preview & QC", "📊 Statistical Analysis", "📈 Visualization"])
+        tab1, tab2, tab3 = st.tabs(
+            ["📄 Data Preview", "📊 Differential Analysis", "📈 Visualizations"]
+        )
 
         # --- TAB 1: DATA PREVIEW ---
         with tab1:
-            st.subheader("Raw Data Preview")
+            st.subheader("Dataset Overview")
             st.dataframe(df.head())
-            
-            col1, col2 = st.columns(2)
-            with col1:
-                st.metric("Total Genes (Rows)", df.shape[0])
-                st.metric("Total Samples (Columns)", df.shape[1])
-            with col2:
-                missing_values = df.isnull().sum().sum()
-                st.metric("Missing Values", missing_values)
-                
-                if missing_values > 0:
-                    st.warning("Dataset contains missing values.")
-                    if st.button("Clean Data (Remove Rows with Nulls)"):
-                        df = df.dropna()
-                        st.success("Data cleaned successfully!")
 
-        # --- TAB 2: STATISTICAL ANALYSIS ---
+            col1, col2, col3 = st.columns(3)
+            col1.metric("Genes (Rows)", df.shape[0])
+            col2.metric("Samples (Columns)", df.shape[1])
+            col3.metric("Missing Values", df.isnull().sum().sum())
+
+            if df.isnull().sum().sum() > 0:
+                if st.button("Clean Missing Values"):
+                    df = df.dropna()
+                    st.success("Missing values removed!")
+
+        # --- TAB 2: ANALYSIS ---
         with tab2:
-            st.subheader("Differential Expression Analysis")
-            
+            st.subheader("Differential Expression")
+
             num_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-            
+
             if len(num_cols) > 1:
                 c1, c2 = st.columns(2)
-                group1 = c1.multiselect("Select Group 1 (Control)", num_cols)
-                group2 = c2.multiselect("Select Group 2 (Treatment)", num_cols)
-                
-                if st.button("Run Statistical Analysis"):
+                group1 = c1.multiselect("Control Group", num_cols)
+                group2 = c2.multiselect("Treatment Group", num_cols)
+
+                if st.button("Run Analysis"):
                     if group1 and group2:
-                        with st.spinner("Calculating..."):
+                        with st.spinner("Running T-test..."):
                             results_df = perform_ttest(df, group1, group2)
-                            st.session_state['results'] = results_df 
-                            st.success("Analysis Complete!")
-                            st.write("### Analysis Results Table")
-                            st.dataframe(results_df.head())
+                            st.session_state['results'] = results_df
+                            st.success("Analysis Completed!")
+                            st.dataframe(results_df.head(10))
                     else:
-                        st.error("Please select columns for both groups.")
+                        st.error("Select columns for both groups.")
             else:
                 st.warning("Not enough numeric columns.")
 
-        # --- TAB 3: VISUALIZATIONS ---
+        # --- TAB 3: VISUALS ---
         with tab3:
-            st.subheader("Visualizations")
-            
-            viz_type = st.selectbox("Select Plot Type", ["Heatmap", "Volcano Plot"])
-            
+            st.subheader("Biological Visualizations")
+
+            viz_type = st.selectbox("Select Plot", ["Heatmap", "Volcano Plot"])
+
             if viz_type == "Heatmap":
-                st.write("#### Correlation Heatmap")
+                st.write("#### Z-score Heatmap (Top 50 Genes)")
+                subset = df.select_dtypes(include=[np.number]).iloc[:50]
+                zscore = (subset - subset.mean()) / subset.std()
+
                 fig, ax = plt.subplots(figsize=(10, 8))
-                subset_df = df.select_dtypes(include=[np.number]).iloc[:50] 
-                sns.heatmap(subset_df.corr(), cmap="coolwarm", annot=True, ax=ax)
+                sns.heatmap(zscore, cmap="vlag", ax=ax)
                 st.pyplot(fig)
-                
+
             elif viz_type == "Volcano Plot":
                 if 'results' in st.session_state:
                     res = st.session_state['results']
-                    
-                    st.write("#### Volcano Plot")
-                    
-                    # Create Volcano Plot using Seaborn/Matplotlib
-                    fig, ax = plt.subplots(figsize=(10, 6))
-                    
-                    # Scatter plot points
-                    sns.scatterplot(
-                        data=res, 
-                        x="log2_fold_change", 
-                        y="-log10_p", 
-                        hue="-log10_p", 
-                        palette="viridis", 
-                        ax=ax,
-                        legend=False
+                    res["Significant"] = (
+                        (res["p_value"] < 0.05) & (abs(res["log2FC"]) > 1)
                     )
-                    
-                    # Add threshold lines
-                    ax.axhline(y=-np.log10(0.05), color='red', linestyle='--', label='p=0.05')
-                    ax.axvline(x=1, color='blue', linestyle='--', label='FC > 2')
-                    ax.axvline(x=-1, color='blue', linestyle='--')
-                    
-                    # Labels
-                    ax.set_title("Volcano Plot: Log2 Fold Change vs -Log10 P-value")
+
+                    fig, ax = plt.subplots(figsize=(10, 7))
+
+                    ax.scatter(
+                        res.loc[~res["Significant"], "log2FC"],
+                        res.loc[~res["Significant"], "-log10_p"],
+                        color="lightgray",
+                        s=20,
+                        alpha=0.6,
+                        label="Not Significant"
+                    )
+
+                    ax.scatter(
+                        res.loc[res["Significant"], "log2FC"],
+                        res.loc[res["Significant"], "-log10_p"],
+                        color="crimson",
+                        s=30,
+                        alpha=0.9,
+                        label="Significant"
+                    )
+
+                    ax.axhline(-np.log10(0.05), linestyle="--", color="black")
+                    ax.axvline(1, linestyle="--", color="black")
+                    ax.axvline(-1, linestyle="--", color="black")
+
+                    ax.set_title("Volcano Plot")
                     ax.set_xlabel("Log2 Fold Change")
                     ax.set_ylabel("-Log10 P-value")
                     ax.legend()
-                    ax.grid(True, alpha=0.3)
-                    
+                    ax.grid(alpha=0.3)
+
                     st.pyplot(fig)
                 else:
-                    st.info("⚠️ Please run analysis in 'Statistical Analysis' tab first.")
+                    st.info("Run analysis first in 'Differential Analysis' tab.")
 
 else:
-    # --- NO FILE UPLOADED STATE ---
     st.info("Waiting for file upload...")
-    
-    st.markdown("---")
-    st.markdown("### Development Mode")
-    if st.button("Create Demo CSV"):
-        data = np.random.rand(100, 6)
-        cols = ['Control_1', 'Control_2', 'Control_3', 'Treat_1', 'Treat_2', 'Treat_3']
-        df_demo = pd.DataFrame(data, columns=cols)
-        df_demo.to_csv("demo_data.csv", index=False)
-        st.success(" 'demo_data.csv' created. Upload it from the sidebar!")
